@@ -1,0 +1,109 @@
+volumes:
+  postgres_data:
+  pgadmin_data:
+  portainer_data:
+
+services:
+  postgres:
+    image: postgres:18.2-alpine3.23
+    environment:
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+      interval: 5s
+      retries: 5
+      timeout: 5s
+    restart: on-failure
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks:
+      - web
+  
+  backend:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL
+      - AUTH_TOKEN_KEY
+      - SERVER_URL
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/v1/ready"]
+      interval: 5s
+      retries: 5
+      timeout: 5s
+    profiles:
+      - production
+    restart: on-failure
+    networks:
+      - web
+    labels:
+      - "traefik.enable=true"
+
+  portainer:
+    image: portainer/portainer-ce:2.39.0-alpine
+    command:
+      - --trusted-origins
+      - ${PORTAINER_TRUSTED_ORIGIN}
+      - -H
+      - unix:///var/run/docker.sock
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/api/system/status || exit 1" ]
+      interval: 5s
+      retries: 5
+      timeout: 5s
+    profiles:
+      - production
+    restart: on-failure
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    networks:
+      - web
+    labels:
+      - "traefik.enable=true"
+
+  traefik:
+    image: traefik:v3
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.file.directory=/etc/traefik/dynamic"
+      - "--providers.file.watch=true"
+
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+
+      - "--api.insecure=true"
+
+#      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+#      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+
+#      - "--certificatesresolvers.myresolver.acme.tlschallenge=true"
+#      - "--certificatesresolvers.myresolver.acme.email=your@email.com"
+#      - "--certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json"
+
+      - "--api.dashboard=true"
+
+    ports:
+      - "80:80"
+      - "443:443"
+
+    user: root
+
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "./dynamic:/etc/traefik/dynamic"
+      - "./letsencrypt:/letsencrypt"
+
+    restart: unless-stopped
+    networks:
+      - web
+
+networks:
+  web:
